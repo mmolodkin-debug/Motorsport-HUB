@@ -1,18 +1,672 @@
-with open("index.html", "r", encoding="utf-8") as f:
-    content = f.read()
 
-# Replace initPeerNetwork, callFriendByPilotId, attachCallHandlers, and startScreenShareWithQuality
-# with more resilient connection handling, ICE servers, auto-reconnect, and cleaner media stream handling.
 
-old_block_start = "        function initPeerNetwork() {"
-old_block_end = "                videoTrack.onended = () => stopScreenShare();\n            } catch (err) {"
 
-start_idx = content.find(old_block_start)
-end_idx = content.find(old_block_end)
+Значок HTML-файла
+index
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Motorsport Hub (MRS HUB) — Team Comms WebRTC v5</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1e1f22;
+            color: #dbdee1;
+            overflow: hidden;
+            user-select: none;
+        }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #2b2d31; }
+        ::-webkit-scrollbar-thumb { background: #1a1b1e; border-radius: 3px; }
+        .speaking-ring {
+            box-shadow: 0 0 0 2px #23a55a;
+            animation: pulse-green 1.5s infinite;
+        }
+        @keyframes pulse-green {
+            0% { box-shadow: 0 0 0 2px rgba(35, 165, 90, 0.9); }
+            70% { box-shadow: 0 0 0 6px rgba(35, 165, 90, 0); }
+            100% { box-shadow: 0 0 0 2px rgba(35, 165, 90, 0); }
+        }
+        .mh-emblem {
+            background: radial-gradient(circle at 30% 25%, #ff5a36 0%, #c81e14 65%, #7f100a 100%);
+            box-shadow: inset 0 0 0 2px rgba(255,255,255,0.22), 0 6px 18px rgba(0,0,0,0.45);
+        }
+    </style>
+</head>
+<body class="h-screen w-screen flex flex-col">
 
-assert start_idx != -1 and end_idx != -1, f"Markers not found: {start_idx}, {end_idx}"
+    <!-- ЭКРАН АВТОРИЗАЦИИ -->
+    <div id="auth-screen" class="fixed inset-0 z-50 bg-[#1e1f22] flex items-center justify-center p-4">
+        <div class="bg-[#313338] w-full max-w-md rounded-xl shadow-2xl p-8 border border-[#3f4147]">
+            <div class="flex flex-col items-center mb-6">
+                <div class="w-24 h-24 rounded-2xl mh-emblem flex flex-col items-center justify-center text-white mb-3 relative overflow-hidden">
+                    <div class="absolute inset-1 rounded-xl border border-dashed border-white/40 pointer-events-none"></div>
+                    <i class="fa-solid fa-gauge-high text-2xl text-white drop-shadow mb-0.5"></i>
+                    <span class="text-[11px] font-black tracking-wider uppercase leading-none">MOTORSPORT</span>
+                    <span class="text-sm font-black tracking-widest uppercase leading-tight bg-white text-[#c81e14] px-1.5 rounded mt-0.5">HUB</span>
+                </div>
+                <h1 class="text-2xl font-bold text-white tracking-tight">Motorsport Hub</h1>
+                <p class="text-sm text-[#949ba4] mt-1">Командный центр связи и телеметрии (WebRTC)</p>
+            </div>
 
-new_block = """        let reconnectTimer = null;
+            <div class="space-y-3">
+                <button onclick="loginWith('Google')" class="w-full py-3 px-4 bg-white hover:bg-gray-100 text-gray-900 font-semibold rounded-lg flex items-center justify-center gap-3 transition shadow">
+                    <i class="fa-brands fa-google text-red-500 text-lg"></i>
+                    <span>Войти через Google</span>
+                </button>
+                <button onclick="loginWith('Яндекс')" class="w-full py-3 px-4 bg-[#fc3f1d] hover:bg-[#e03516] text-white font-semibold rounded-lg flex items-center justify-center gap-3 transition shadow">
+                    <span class="font-extrabold text-lg leading-none">Я</span>
+                    <span>Войти через Яндекс ID</span>
+                </button>
+            </div>
+
+            <div class="relative my-6">
+                <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-[#3f4147]"></div></div>
+                <div class="relative flex justify-center text-xs uppercase"><span class="bg-[#313338] px-2 text-[#949ba4]">Или быстрый вход пилота</span></div>
+            </div>
+
+            <div class="space-y-3">
+                <input id="custom-nick" type="text" value="awp_fanat1k" placeholder="Ваш позывной..." class="w-full px-3.5 py-2.5 bg-[#1e1f22] border border-[#3f4147] rounded-lg text-white focus:outline-none focus:border-red-500 text-sm">
+                <button onclick="loginCustom()" class="w-full py-2.5 px-4 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg transition text-sm">
+                    Войти в паддок MRS HUB
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ВХОДЯЩИЙ ЗВОНОК ОТ ДРУГА ПО СЕТИ -->
+    <div id="incoming-call-banner" class="hidden fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+        <div class="bg-[#232428] border-2 border-[#23a55a] rounded-2xl shadow-2xl p-6 w-full max-w-sm text-center">
+            <div class="w-16 h-16 rounded-full mh-emblem flex items-center justify-center text-white font-bold speaking-ring mx-auto mb-4">
+                <i class="fa-solid fa-phone-volume text-2xl animate-bounce"></i>
+            </div>
+            <div class="text-xs font-extrabold uppercase tracking-wider text-[#23a55a] mb-1">Вам идёт входящий звонок</div>
+            <div id="caller-info-text" class="text-lg font-bold text-white mb-1">Пилот (MRS-XXXX)</div>
+            <div id="incoming-call-timer" class="text-xs font-mono text-[#949ba4] mb-5">Ожидание ответа... 40с</div>
+            <div class="flex gap-3">
+                <button onclick="acceptIncomingCall()" class="flex-1 py-2.5 px-4 bg-[#23a55a] hover:bg-[#1e8e4b] text-white text-sm font-bold rounded-xl transition flex items-center justify-center gap-2 shadow">
+                    <i class="fa-solid fa-phone"></i> Принять
+                </button>
+                <button onclick="rejectIncomingCall()" class="flex-1 py-2.5 px-4 bg-red-600 hover:bg-red-700 text-white text-sm font-bold rounded-xl transition flex items-center justify-center gap-2 shadow">
+                    <i class="fa-solid fa-phone-slash"></i> Отклонить
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО НАСТРОЕК ЗВУКА, DSP-ФИЛЬТРОВ И УСТРОЙСТВ -->
+    <div id="settings-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div class="bg-[#313338] w-full max-w-2xl rounded-xl shadow-2xl border border-[#3f4147] overflow-hidden flex flex-col max-h-[92vh]">
+            <div class="px-6 py-4 bg-[#2b2d31] border-b border-[#1f2023] flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-7 h-7 rounded-lg mh-emblem flex items-center justify-center text-white text-xs font-black">MH</div>
+                    <h2 class="text-white font-bold text-base">Настройки голоса, DSP-фильтров и сети</h2>
+                </div>
+                <button onclick="closeSettings()" class="text-[#949ba4] hover:text-white transition text-lg">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <div class="p-6 overflow-y-auto space-y-5">
+                <div class="bg-[#232428] p-3.5 rounded-xl border border-[#3f4147] flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <div class="text-[11px] font-bold uppercase text-[#949ba4]">Ваш сетевой Pilot ID для звонков и друзей</div>
+                        <div class="flex items-center gap-2 mt-0.5">
+                            <span id="settings-user-id" class="text-base font-mono font-extrabold text-white tracking-wider">MRS-0000</span>
+                            <span id="network-status-pill" class="text-[10px] font-bold px-2 py-0.5 rounded bg-yellow-500/20 text-yellow-300">Подключение к сети...</span>
+                        </div>
+                    </div>
+                    <button onclick="copyMyId()" class="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition">
+                        <i class="fa-regular fa-copy"></i> <span>Скопировать ID</span>
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-[#949ba4] mb-1.5">Устройство ввода (Микрофон)</label>
+                        <select id="select-mic" onchange="saveAudioSettings()" class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-red-500">
+                            <option value="default">По умолчанию (Системный микрофон)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold uppercase text-[#949ba4] mb-1.5">Устройство вывода (Наушники / Динамики)</label>
+                        <select id="select-speaker" onchange="saveAudioSettings()" class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-red-500">
+                            <option value="default">По умолчанию (Системный вывод)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="font-bold uppercase text-[#949ba4]">Усиление микрофона</span>
+                            <span id="mic-vol-label" class="text-white font-semibold">100%</span>
+                        </div>
+                        <input id="mic-volume" type="range" min="0" max="200" value="100" oninput="saveAudioSettings()" class="w-full accent-red-600 cursor-pointer">
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="font-bold uppercase text-[#949ba4]">Громкость вывода и эффектов</span>
+                            <span id="out-vol-label" class="text-white font-semibold">100%</span>
+                        </div>
+                        <input id="out-volume" type="range" min="0" max="100" value="100" oninput="saveAudioSettings()" class="w-full accent-red-600 cursor-pointer">
+                    </div>
+                </div>
+
+                <!-- DSP-ФИЛЬТРЫ -->
+                <div class="bg-[#2b2d31] p-4 rounded-xl border border-[#3f4147] space-y-3">
+                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                        <div>
+                            <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                                <i class="fa-solid fa-wand-magic-sparkles text-red-500"></i> Фильтры обработки и очистки голоса (DSP)
+                            </h3>
+                            <p class="text-xs text-[#949ba4]">Подавление шума рулевой базы, вентиляторов ПК и выравнивание голоса.</p>
+                        </div>
+                        <select id="voice-preset" onchange="applyVoicePreset()" class="bg-[#1e1f22] border border-[#3f4147] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-red-500">
+                            <option value="studio">Пресет: Студийный голос</option>
+                            <option value="cockpit">Пресет: Кокпит / Симрейсинг</option>
+                            <option value="raw">Пресет: Без обработки (Raw)</option>
+                        </select>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                        <label class="flex items-center justify-between bg-[#232428] p-2.5 rounded-lg border border-[#3f4147] cursor-pointer">
+                            <div>
+                                <div class="text-xs font-bold text-white">Шумоподавление (Noise Suppression)</div>
+                                <div class="text-[10px] text-[#949ba4]">Убирает фоновый гул и клики</div>
+                            </div>
+                            <input id="filter-noise" type="checkbox" checked onchange="saveAudioSettings()" class="w-4 h-4 accent-red-600">
+                        </label>
+
+                        <label class="flex items-center justify-between bg-[#232428] p-2.5 rounded-lg border border-[#3f4147] cursor-pointer">
+                            <div>
+                                <div class="text-xs font-bold text-white">Эхоподавление (Echo Cancellation)</div>
+                                <div class="text-[10px] text-[#949ba4]">Защита от попадания звука из колонок</div>
+                            </div>
+                            <input id="filter-echo" type="checkbox" checked onchange="saveAudioSettings()" class="w-4 h-4 accent-red-600">
+                        </label>
+
+                        <label class="flex items-center justify-between bg-[#232428] p-2.5 rounded-lg border border-[#3f4147] cursor-pointer">
+                            <div>
+                                <div class="text-xs font-bold text-white">Авторегулировка усиления (AGC)</div>
+                                <div class="text-[10px] text-[#949ba4]">Выравнивает тихую и громкую речь</div>
+                            </div>
+                            <input id="filter-agc" type="checkbox" checked onchange="saveAudioSettings()" class="w-4 h-4 accent-red-600">
+                        </label>
+
+                        <label class="flex items-center justify-between bg-[#232428] p-2.5 rounded-lg border border-[#3f4147] cursor-pointer">
+                            <div>
+                                <div class="text-xs font-bold text-white">Компрессор и ВЧ-фильтр (Voice Boost)</div>
+                                <div class="text-[10px] text-[#949ba4]">Срезает низкий гул (&lt;100 Гц) и добавляет чёткость</div>
+                            </div>
+                            <input id="filter-compressor" type="checkbox" checked onchange="saveAudioSettings()" class="w-4 h-4 accent-red-600">
+                        </label>
+                    </div>
+
+                    <div class="pt-1">
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="font-bold text-[#949ba4]">Порог отсечения шума (Noise Gate)</span>
+                            <span id="gate-label" class="text-white font-semibold">-50 дБ</span>
+                        </div>
+                        <input id="noise-gate" type="range" min="-80" max="-15" value="-50" oninput="saveAudioSettings()" class="w-full accent-[#23a55a] cursor-pointer">
+                    </div>
+                </div>
+
+                <!-- ПРОВЕРКА МИКРОФОНА И ТЕСТ ЗВУКА -->
+                <div class="bg-[#2b2d31] p-4 rounded-xl border border-[#3f4147] space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-sm font-bold text-white">Проверка микрофона с активными фильтрами</h3>
+                            <p class="text-xs text-[#949ba4]">Услышьте свой обработанный голос в наушниках в реальном времени.</p>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="toggleMicTest()" id="btn-mic-test" class="px-3.5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5">
+                                <i class="fa-solid fa-microphone-lines"></i> <span>Проверить микрофон</span>
+                            </button>
+                            <button onclick="testSpeakerSound()" class="px-3.5 py-2 bg-[#404249] hover:bg-[#4e5058] text-white text-xs font-semibold rounded-lg transition flex items-center gap-1.5">
+                                <i class="fa-solid fa-volume-high"></i> <span>Тест звука</span>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="w-full h-3 bg-[#1e1f22] rounded-full overflow-hidden p-0.5 border border-[#3f4147]">
+                        <div id="mic-meter-bar" class="h-full w-0 bg-gradient-to-r from-[#23a55a] via-yellow-400 to-red-500 rounded-full transition-all duration-75"></div>
+                    </div>
+                </div>
+
+                <!-- ЗВУКОВЫЕ ЭФФЕКТЫ -->
+                <div class="bg-[#2b2d31] p-4 rounded-xl border border-[#3f4147] space-y-3">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <h3 class="text-sm font-bold text-white">Звуковые эффекты голосовой связи</h3>
+                            <p class="text-xs text-[#949ba4]">Сигналы входа в комнату, выхода и переключения микрофона.</p>
+                        </div>
+                        <label class="relative inline-flex items-center cursor-pointer">
+                            <input id="sfx-enabled" type="checkbox" checked onchange="saveAudioSettings()" class="sr-only peer">
+                            <div class="w-10 h-5 bg-[#1e1f22] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#23a55a]"></div>
+                        </label>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 pt-1">
+                        <span class="text-xs text-[#949ba4]">Прослушать сигналы:</span>
+                        <button onclick="playSoundEffect('join')" class="px-2.5 py-1 bg-[#313338] hover:bg-[#404249] rounded text-xs text-white"><i class="fa-solid fa-right-to-bracket text-[#23a55a] mr-1"></i> Вход</button>
+                        <button onclick="playSoundEffect('leave')" class="px-2.5 py-1 bg-[#313338] hover:bg-[#404249] rounded text-xs text-white"><i class="fa-solid fa-right-from-bracket text-red-400 mr-1"></i> Выход</button>
+                        <button onclick="playSoundEffect('mute')" class="px-2.5 py-1 bg-[#313338] hover:bg-[#404249] rounded text-xs text-white"><i class="fa-solid fa-microphone-slash text-yellow-400 mr-1"></i> Мут / Размут</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="px-6 py-3 bg-[#2b2d31] border-t border-[#1f2023] flex justify-between items-center">
+                <button onclick="refreshDevices()" class="text-xs text-[#949ba4] hover:text-white flex items-center gap-1.5">
+                    <i class="fa-solid fa-rotate"></i> Обновить список устройств
+                </button>
+                <button onclick="closeSettings()" class="px-5 py-2 bg-[#23a55a] hover:bg-[#1e8e4b] text-white text-xs font-bold rounded-lg transition">
+                    Готово
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО НАСТРОЕК ДЕМОНСТРАЦИИ ЭКРАНА -->
+    <div id="screen-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div class="bg-[#313338] w-full max-w-md rounded-xl shadow-2xl border border-[#3f4147] p-6">
+            <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2.5">
+                    <i class="fa-solid fa-display text-red-500 text-lg"></i>
+                    <h2 class="text-lg font-bold text-white">Параметры трансляции экрана</h2>
+                </div>
+                <button onclick="closeScreenModal()" class="text-[#949ba4] hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-xs font-bold uppercase text-[#949ba4] mb-2">Разрешение видеопотока</label>
+                    <div class="grid grid-cols-3 gap-2" id="res-options">
+                        <button type="button" onclick="selectStreamRes('720p')" data-res="720p" class="res-btn py-2 px-2 rounded-lg border border-[#3f4147] bg-[#1e1f22] text-xs font-bold text-[#949ba4] hover:text-white">720p HD</button>
+                        <button type="button" onclick="selectStreamRes('1080p')" data-res="1080p" class="res-btn py-2 px-2 rounded-lg border border-[#3f4147] bg-[#1e1f22] text-xs font-bold text-[#949ba4] hover:text-white">1080p FHD</button>
+                        <button type="button" onclick="selectStreamRes('2k')" data-res="2k" class="res-btn py-2 px-2 rounded-lg border border-[#3f4147] bg-[#1e1f22] text-xs font-bold text-[#949ba4] hover:text-white">2K QHD</button>
+                        <button type="button" onclick="selectStreamRes('4k')" data-res="4k" class="res-btn py-2 px-2 rounded-lg border border-[#3f4147] bg-[#1e1f22] text-xs font-bold text-[#949ba4] hover:text-white">4K UHD</button>
+                        <button type="button" onclick="selectStreamRes('native')" data-res="native" class="res-btn col-span-2 py-2 px-2 rounded-lg border border-red-500 bg-red-600/20 text-xs font-bold text-white">Native (Без сжатия экрана)</button>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase text-[#949ba4] mb-2">Частота кадров (FPS)</label>
+                    <div class="grid grid-cols-3 gap-2" id="fps-options">
+                        <button type="button" onclick="selectStreamFps(30)" data-fps="30" class="fps-btn py-2 px-2 rounded-lg border border-[#3f4147] bg-[#1e1f22] text-xs font-bold text-[#949ba4] hover:text-white">30 FPS</button>
+                        <button type="button" onclick="selectStreamFps(60)" data-fps="60" class="fps-btn py-2 px-2 rounded-lg border border-red-500 bg-red-600/20 text-xs font-bold text-white">60 FPS</button>
+                        <button type="button" onclick="selectStreamFps(120)" data-fps="120" class="fps-btn py-2 px-2 rounded-lg border border-[#3f4147] bg-[#1e1f22] text-xs font-bold text-[#949ba4] hover:text-white">120 FPS (Плавный)</button>
+                    </div>
+                </div>
+
+                <label class="flex items-center justify-between bg-[#2b2d31] p-3 rounded-lg border border-[#3f4147] cursor-pointer">
+                    <div>
+                        <div class="text-xs font-bold text-white">Передавать звук приложения / игры</div>
+                        <div class="text-[10px] text-[#949ba4]">Включить системный аудиопоток при захвате</div>
+                    </div>
+                    <input id="stream-audio-check" type="checkbox" checked class="w-4 h-4 accent-red-600">
+                </label>
+            </div>
+
+            <div class="flex justify-end gap-2 mt-6">
+                <button onclick="closeScreenModal()" class="px-4 py-2 text-xs font-semibold text-[#949ba4] hover:text-white">Отмена</button>
+                <button onclick="startScreenShareWithQuality()" class="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg transition flex items-center gap-2">
+                    <i class="fa-solid fa-play"></i> Начать показ экрана
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- МОДАЛЬНОЕ ОКНО СОЗДАНИЯ РАЗДЕЛА / ТЕМЫ / ГОЛОСОВОЙ КОМНАТЫ -->
+    <div id="create-modal" class="hidden fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div class="bg-[#313338] w-full max-w-md rounded-xl shadow-2xl border border-[#3f4147] p-6">
+            <h2 class="text-lg font-bold text-white mb-1">Создать канал или раздел</h2>
+            <p class="text-xs text-[#949ba4] mb-4">Добавьте новый раздел, текстовую тему или голосовую комнату для команды.</p>
+
+            <div class="space-y-4">
+                <div>
+                    <label class="block text-xs font-bold uppercase text-[#949ba4] mb-1.5">Тип элемента</label>
+                    <select id="create-type" onchange="updateCreateModalUI()" class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-red-500">
+                        <option value="text">Текстовая тема / канал (#)</option>
+                        <option value="voice">Голосовая комната (🔊)</option>
+                        <option value="category">Новый раздел (Категория)</option>
+                    </select>
+                </div>
+
+                <div id="create-category-wrapper">
+                    <label class="block text-xs font-bold uppercase text-[#949ba4] mb-1.5">Раздел (Категория)</label>
+                    <select id="create-parent-category" class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-red-500"></select>
+                </div>
+
+                <div>
+                    <label class="block text-xs font-bold uppercase text-[#949ba4] mb-1.5">Название</label>
+                    <input id="create-name-input" type="text" placeholder="Например: Эндуранс 24ч или Сетапы GT3" class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-red-500">
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2 mt-6">
+                <button onclick="closeCreateModal()" class="px-4 py-2 text-xs font-semibold text-[#949ba4] hover:text-white">Отмена</button>
+                <button onclick="submitCreateItem()" class="px-5 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-lg transition">Создать</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ОСНОВНОЙ ИНТЕРФЕЙС -->
+    <div id="app-main" class="hidden flex-1 flex overflow-hidden">
+        
+        <!-- ЛЕВАЯ ПАНЕЛЬ СЕРВЕРОВ -->
+        <div class="w-[72px] bg-[#1e1f22] flex flex-col items-center py-3 gap-2 border-r border-[#2b2d31]">
+            <button onclick="switchMode('friends')" id="btn-home" title="Друзья и добавление по ID" class="w-12 h-12 rounded-2xl bg-[#313338] hover:bg-red-600 hover:rounded-xl text-white flex items-center justify-center transition-all duration-200 relative group">
+                <i class="fa-solid fa-user-group text-lg"></i>
+            </button>
+            <div class="w-8 h-[2px] bg-[#35363c] rounded-full my-1"></div>
+            <button onclick="switchMode('server')" id="btn-mrs" title="Motorsport Hub (MRS HUB)" class="w-12 h-12 rounded-xl mh-emblem text-white flex flex-col items-center justify-center shadow-md relative">
+                <i class="fa-solid fa-gauge-high text-xs leading-none"></i>
+                <span class="text-[10px] font-black tracking-tight mt-0.5 leading-none">MRS</span>
+            </button>
+            <div class="mt-auto flex flex-col gap-2">
+                <button onclick="openSettings()" title="Настройки звука, фильтров и ID" class="w-12 h-12 rounded-2xl bg-[#2b2d31] hover:bg-[#35363c] text-white flex items-center justify-center transition">
+                    <i class="fa-solid fa-gear"></i>
+                </button>
+                <button onclick="exportBackup()" title="Сохранить резервную копию истории" class="w-12 h-12 rounded-2xl bg-[#2b2d31] hover:bg-[#35363c] text-[#23a55a] flex items-center justify-center transition">
+                    <i class="fa-solid fa-download"></i>
+                </button>
+                <button onclick="logout()" title="Выйти из аккаунта" class="w-12 h-12 rounded-2xl bg-[#2b2d31] hover:bg-red-600/20 text-red-400 flex items-center justify-center transition">
+                    <i class="fa-solid fa-right-from-bracket"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- БОКОВАЯ ПАНЕЛЬ КАНАЛОВ / ДРУЗЕЙ -->
+        <div class="w-64 bg-[#2b2d31] flex flex-col">
+            <div class="h-12 px-3 flex items-center justify-between border-b border-[#1f2023] shadow-sm">
+                <div class="flex items-center gap-2 min-w-0">
+                    <div class="w-6 h-6 rounded mh-emblem flex items-center justify-center text-white text-[10px] font-black shrink-0">MH</div>
+                    <span id="sidebar-title" class="font-bold text-white text-sm truncate">Motorsport Hub</span>
+                </div>
+                <button onclick="openCreateModal('category')" title="Создать раздел или канал" class="w-7 h-7 rounded bg-[#35373c] hover:bg-red-600 text-white flex items-center justify-center transition text-xs shrink-0">
+                    <i class="fa-solid fa-plus"></i>
+                </button>
+            </div>
+
+            <div id="server-channels" class="flex-1 overflow-y-auto p-2 space-y-4"></div>
+
+            <div id="friends-sidebar" class="hidden flex-1 overflow-y-auto p-2 space-y-2">
+                <button onclick="switchMode('friends')" class="w-full px-2.5 py-2 rounded-lg bg-[#404249] text-white text-xs font-bold flex items-center gap-2">
+                    <i class="fa-solid fa-user-plus text-red-500"></i> Добавить друга по ID
+                </button>
+                <div class="px-2 pt-2 text-[11px] font-bold uppercase text-[#949ba4] tracking-wider">Личные сообщения</div>
+                <div id="dm-list" class="space-y-1"></div>
+            </div>
+
+            <!-- СВЕРНУТАЯ ПАНЕЛЬ ДЕМОНСТРАЦИИ ЭКРАНА -->
+            <div id="minimized-screen-bar" class="hidden bg-[#18191c] mx-2 mb-2 p-2 rounded-lg border border-[#3f4147] flex items-center justify-between">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2 h-2 rounded-full bg-red-500 animate-ping shrink-0"></span>
+                    <div class="min-w-0">
+                        <div class="text-[11px] font-bold text-white truncate">Экран свёрнут</div>
+                        <div id="min-screen-meta" class="text-[10px] text-[#949ba4] truncate">NATIVE • 60 FPS</div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button onclick="restoreScreenShare()" title="Развернуть демонстрацию" class="p-1.5 rounded bg-[#2b2d31] hover:bg-[#404249] text-white text-xs">
+                        <i class="fa-solid fa-up-right-from-square"></i>
+                    </button>
+                    <button onclick="stopScreenShare()" title="Остановить показ" class="p-1.5 rounded bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white text-xs">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- ПАНЕЛЬ АКТИВНОГО ЗВОНКА -->
+            <div id="voice-status-panel" class="hidden bg-[#232428] p-2.5 border-t border-[#1e1f22]">
+                <div class="flex items-center justify-between mb-2">
+                    <div>
+                        <div class="text-xs font-bold text-[#23a55a] flex items-center gap-1.5">
+                            <i class="fa-solid fa-signal"></i> WebRTC Связь
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <div id="active-voice-name" class="text-[11px] text-[#949ba4] truncate max-w-[120px]">Пит-лейн #1</div>
+                            <span id="call-duration-timer" class="hidden text-[10px] font-mono font-bold text-[#23a55a]">00:00</span>
+                        </div>
+                    </div>
+                    <button onclick="leaveVoice()" title="Отключиться" class="p-1.5 rounded bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white transition">
+                        <i class="fa-solid fa-phone-slash text-xs"></i>
+                    </button>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <button onclick="openScreenModal()" id="btn-share-screen" class="py-1.5 px-2 bg-[#313338] hover:bg-[#404249] rounded text-xs font-medium text-white flex items-center justify-center gap-1.5 transition">
+                        <i class="fa-solid fa-desktop"></i> Экран
+                    </button>
+                    <button onclick="toggleMic()" id="btn-mic-toggle" class="py-1.5 px-2 bg-[#313338] hover:bg-[#404249] rounded text-xs font-medium text-white flex items-center justify-center gap-1.5 transition">
+                        <i class="fa-solid fa-microphone"></i> Микр.
+                    </button>
+                </div>
+            </div>
+
+            <!-- ПРОФИЛЬ ПОЛЬЗОВАТЕЛЯ С ОТОБРАЖЕНИЕМ PILOT ID -->
+            <div class="h-[56px] bg-[#232428] px-2.5 flex items-center justify-between">
+                <div class="flex items-center gap-2 min-w-0">
+                    <div class="relative shrink-0">
+                        <div id="user-avatar" class="w-8 h-8 rounded-full mh-emblem flex items-center justify-center text-white font-bold text-xs">AW</div>
+                        <span id="user-net-dot" class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-yellow-400 border-2 border-[#232428]"></span>
+                    </div>
+                    <div class="min-w-0">
+                        <div id="user-display-name" class="text-xs font-bold text-white truncate">awp_fanat1k</div>
+                        <div onclick="copyMyId()" title="Нажмите, чтобы скопировать ваш сетевой ID" class="text-[10px] font-mono text-[#23a55a] hover:underline cursor-pointer truncate flex items-center gap-1">
+                            <span id="user-pilot-id">MRS-0000</span>
+                            <i class="fa-regular fa-copy text-[9px]"></i>
+                        </div>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1 text-[#b5bac1]">
+                    <button onclick="toggleMic()" title="Вкл/Выкл микрофон" class="p-1.5 hover:bg-[#35373c] rounded"><i id="footer-mic-icon" class="fa-solid fa-microphone text-xs"></i></button>
+                    <button onclick="openSettings()" title="Настройки звука" class="p-1.5 hover:bg-[#35373c] rounded"><i class="fa-solid fa-gear text-xs"></i></button>
+                </div>
+            </div>
+        </div>
+
+        <!-- ЦЕНТРАЛЬНАЯ РАБОЧАЯ ОБЛАСТЬ -->
+        <div class="flex-1 bg-[#313338] flex flex-col min-w-0">
+            <div class="h-12 px-4 border-b border-[#1f2023] flex items-center justify-between shadow-sm">
+                <div class="flex items-center gap-2 min-w-0">
+                    <i id="header-icon" class="fa-solid fa-hashtag text-[#80848e]"></i>
+                    <span id="header-title" class="font-bold text-white text-sm truncate">общий-чат</span>
+                </div>
+                <div class="flex items-center gap-2">
+                    <button onclick="startDirectCall()" id="header-call-btn" class="hidden px-3 py-1 bg-[#23a55a] hover:bg-[#1e8e4b] text-white text-xs font-semibold rounded flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-phone"></i> Позвонить по сети
+                    </button>
+                    <button onclick="openScreenModal()" class="px-3 py-1 bg-[#404249] hover:bg-[#4e5058] text-white text-xs font-semibold rounded flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-display"></i> Демонстрация экрана
+                    </button>
+                </div>
+            </div>
+
+            <!-- ОКНО ДЕМОНСТРАЦИИ ЭКРАНА (ЛОКАЛЬНОЙ ИЛИ ОТ СОКОМАНДНИКА ПО WEBRTC) -->
+            <div id="screen-share-container" class="hidden bg-[#111214] p-3 border-b border-[#1f2023] flex flex-col items-center">
+                <div id="screen-player-box" class="w-full max-w-4xl relative rounded-lg overflow-hidden border border-[#3f4147] bg-black">
+                    <video id="screen-video" autoplay playsinline muted class="w-full max-h-[360px] object-contain mx-auto"></video>
+                    <div class="absolute top-2 left-2 flex items-center gap-2">
+                        <span class="bg-red-600 text-white text-[10px] font-bold px-2 py-0.5 rounded flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-white animate-ping"></span> ПРЯМОЙ ЭФИР
+                        </span>
+                        <span id="stream-quality-badge" class="bg-black/80 text-[#23a55a] border border-[#23a55a]/40 text-[10px] font-mono font-bold px-2 py-0.5 rounded">
+                            NATIVE • 60 FPS
+                        </span>
+                    </div>
+                    <div class="absolute bottom-2 right-2 flex flex-wrap items-center gap-1.5">
+                        <button onclick="toggleFullscreenScreen()" title="Раскрыть на полный экран" class="bg-[#2b2d31]/95 hover:bg-[#404249] text-white text-xs font-semibold px-2.5 py-1 rounded shadow flex items-center gap-1">
+                            <i class="fa-solid fa-expand"></i> <span>Полный экран</span>
+                        </button>
+                        <button onclick="minimizeScreenShare()" title="Свернуть демонстрацию" class="bg-[#2b2d31]/95 hover:bg-[#404249] text-white text-xs font-semibold px-2.5 py-1 rounded shadow flex items-center gap-1">
+                            <i class="fa-solid fa-window-minimize"></i> <span>Свернуть</span>
+                        </button>
+                        <button onclick="openScreenModal()" class="bg-[#2b2d31]/95 hover:bg-[#404249] text-white text-xs font-semibold px-2.5 py-1 rounded shadow">
+                            Качество
+                        </button>
+                        <button onclick="stopScreenShare()" class="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold px-2.5 py-1 rounded shadow">
+                            Остановить
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- ВКЛАДКА УПРАВЛЕНИЯ ДРУЗЬЯМИ И ДОБАВЛЕНИЯ ПО ID -->
+            <div id="friends-view" class="hidden flex-1 p-6 overflow-y-auto">
+                <div class="bg-gradient-to-r from-[#2b2d31] to-[#232428] p-4 rounded-xl border border-[#3f4147] max-w-2xl mb-6 flex flex-wrap items-center justify-between gap-4">
+                    <div class="flex items-center gap-3.5">
+                        <div class="w-12 h-12 rounded-xl mh-emblem flex flex-col items-center justify-center text-white shrink-0">
+                            <i class="fa-solid fa-gauge-high text-sm"></i>
+                            <span class="text-[9px] font-black">MRS</span>
+                        </div>
+                        <div>
+                            <div class="text-xs font-bold uppercase text-[#949ba4]">Ваш сетевой ID пилота Motorsport Hub</div>
+                            <div class="flex items-center gap-3 mt-0.5">
+                                <span id="friends-my-id" class="text-xl font-mono font-extrabold text-white tracking-wider">MRS-0000</span>
+                                <span id="friends-net-badge" class="text-xs bg-yellow-500/20 text-yellow-300 px-2 py-0.5 rounded font-semibold">Подключение...</span>
+                            </div>
+                            <p class="text-xs text-[#949ba4] mt-0.5">Отправьте этот ID другу — он сможет добавить вас и позвонить по интернету.</p>
+                        </div>
+                    </div>
+                    <button onclick="copyMyId()" class="px-4 py-2 bg-[#404249] hover:bg-[#4e5058] text-white text-xs font-bold rounded-lg flex items-center gap-2 transition">
+                        <i class="fa-regular fa-copy"></i> Скопировать мой ID
+                    </button>
+                </div>
+
+                <div class="bg-[#2b2d31] p-5 rounded-xl border border-[#3f4147] max-w-2xl mb-6">
+                    <h2 class="text-white font-bold text-base mb-1 flex items-center gap-2">
+                        <i class="fa-solid fa-user-plus text-red-500"></i> Добавить пользователя по ID
+                    </h2>
+                    <p class="text-xs text-[#949ba4] mb-3">Введите ID пилота (например, <span class="font-mono text-white">MRS-7412</span>) и нажмите «Добавить».</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input id="add-friend-id-input" type="text" placeholder="ID пилота (MRS-XXXX)" class="px-3 py-2 bg-[#1e1f22] border border-[#3f4147] rounded-lg text-sm font-mono text-white uppercase focus:outline-none focus:border-red-500">
+                        <input id="add-friend-name-input" type="text" placeholder="Позывной (необязательно)" class="px-3 py-2 bg-[#1e1f22] border border-[#3f4147] rounded-lg text-sm text-white focus:outline-none focus:border-red-500">
+                        <button onclick="addFriendById()" class="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition">
+                            Добавить друга
+                        </button>
+                    </div>
+                    <div id="add-friend-feedback" class="hidden mt-2 text-xs font-semibold"></div>
+                </div>
+
+                <h3 class="text-xs font-bold uppercase text-[#949ba4] tracking-wider mb-3">Список друзей команды (<span id="friends-count">0</span>)</h3>
+                <div id="friends-cards" class="space-y-2 max-w-2xl"></div>
+            </div>
+
+            <!-- ОБЛАСТЬ СООБЩЕНИЙ ЧАТА -->
+            <div id="chat-view" class="flex-1 flex flex-col overflow-hidden">
+                <div id="messages-list" class="flex-1 overflow-y-auto p-4 space-y-4"></div>
+                <div class="p-4 pt-0">
+                    <form onsubmit="sendMessage(event)" class="bg-[#383a40] rounded-lg px-4 py-2.5 flex items-center gap-3">
+                        <input id="chat-input" type="text" placeholder="Написать сообщение..." class="flex-1 bg-transparent text-sm text-white focus:outline-none">
+                        <button type="submit" class="text-[#b5bac1] hover:text-white transition"><i class="fa-solid fa-paper-plane"></i></button>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        <!-- ПРАВАЯ ПАНЕЛЬ УЧАСТНИКОВ -->
+        <div class="w-56 bg-[#2b2d31] p-3 border-l border-[#1f2023] hidden lg:block overflow-y-auto">
+            <div class="text-[11px] font-bold uppercase text-[#949ba4] tracking-wider mb-2">В сети — <span id="online-count">5</span></div>
+            <div id="members-list" class="space-y-2"></div>
+        </div>
+    </div>
+
+    <audio id="loopback-audio" class="hidden"></audio>
+    <audio id="remote-call-audio" autoplay class="hidden"></audio>
+
+    <script>
+        const STORAGE_KEY = 'mrs_hub_discord_state_v5';
+
+        function generatePilotId() {
+            const num = Math.floor(1000 + Math.random() * 9000);
+            return 'MRS-' + num;
+        }
+
+        const defaultState = {
+            user: null,
+            mode: 'server',
+            currentChannel: 'общий-чат',
+            activeVoice: null,
+            micMuted: false,
+            streamMinimized: false,
+            streamSettings: {
+                resolution: 'native',
+                fps: 60,
+                includeAudio: true
+            },
+            audioSettings: {
+                micId: 'default',
+                speakerId: 'default',
+                micVolume: 100,
+                outVolume: 100,
+                sfxEnabled: true,
+                noiseSuppression: true,
+                echoCancellation: true,
+                autoGainControl: true,
+                voiceCompressor: true,
+                noiseGate: -50
+            },
+            categories: [
+                {
+                    id: 'cat-text',
+                    name: 'Текстовые каналы и темы',
+                    channels: [
+                        { id: 'общий-чат', name: 'общий-чат', type: 'text' },
+                        { id: 'телеметрия-и-сетапы', name: 'телеметрия-и-сетапы', type: 'text' },
+                        { id: 'брифинг-гонок', name: 'брифинг-гонок', type: 'text' }
+                    ]
+                },
+                {
+                    id: 'cat-voice',
+                    name: 'Голосовые комнаты',
+                    channels: [
+                        { id: 'Пит-лейн #1', name: 'Пит-лейн #1', type: 'voice' },
+                        { id: 'Брифинг-зал', name: 'Брифинг-зал', type: 'voice' }
+                    ]
+                }
+            ],
+            friends: [
+                { id: 1, pilotId: 'MRS-4821', name: 'V. Zinoviev [MOZA]', status: 'В гонке • Le Mans Ultimate', online: true },
+                { id: 2, pilotId: 'MRS-1904', name: 'Павел Аронов', status: 'В сети', online: true },
+                { id: 3, pilotId: 'MRS-6350', name: 'Лешка Малый', status: 'Настраивает трипл-скрин', online: true },
+                { id: 4, pilotId: 'MRS-8112', name: 'Ахмад Масаев', status: 'В сети', online: true }
+            ],
+            messages: {
+                'общий-чат': [
+                    { author: 'V. Zinoviev [MOZA]', time: '19:30', text: 'Всем привет! Кто сегодня на тренировку в Себринг?' },
+                    { author: 'Павел Аронов', time: '19:32', text: 'Я буду через 15 минут, прогреваю базу.' }
+                ],
+                'телеметрия-и-сетапы': [
+                    { author: 'Ахмад Масаев', time: '18:15', text: 'Закинул базовый сетап на Aston Martin GT3.' }
+                ],
+                'брифинг-гонок': [
+                    { author: 'awp_fanat1k', time: '17:00', text: 'Сбор команды MRS HUB за 20 минут до квалификации.' }
+                ]
+            }
+        };
+
+        let state = JSON.parse(localStorage.getItem(STORAGE_KEY)) || defaultState;
+        if (!state.categories) state.categories = defaultState.categories;
+        if (!state.audioSettings) state.audioSettings = defaultState.audioSettings;
+        if (!state.streamSettings) state.streamSettings = defaultState.streamSettings;
+
+        let screenStream = null;
+        let micStream = null;
+        let testStream = null;
+        let testAudioCtx = null;
+        let testAnimFrame = null;
+
+        let peer = null;
+        let activeCall = null;
+        let pendingIncomingCall = null;
+        let peerConnected = false;
+
+        let reconnectTimer = null;
 
         function getPeerConfig() {
             return {
@@ -84,7 +738,7 @@ new_block = """        let reconnectTimer = null;
                 const callerLabel = friendObj ? `${friendObj.name} (${callerId})` : `Пилот (${callerId || 'Сеть'})`;
                 document.getElementById('caller-info-text').textContent = callerLabel;
                 document.getElementById('incoming-call-banner').classList.remove('hidden');
-                playSoundEffect('join');
+                startIncomingRingtone();
             });
 
             peer.on('error', (err) => {
@@ -153,8 +807,77 @@ new_block = """        let reconnectTimer = null;
             return createSilentMediaStream();
         }
 
+        let ringtoneInterval = null;
+        let incomingTimeoutTimer = null;
+        let callDurationInterval = null;
+        let callStartTimestamp = null;
+
+        function stopIncomingRingtone() {
+            if (ringtoneInterval) {
+                clearInterval(ringtoneInterval);
+                ringtoneInterval = null;
+            }
+            if (incomingTimeoutTimer) {
+                clearTimeout(incomingTimeoutTimer);
+                incomingTimeoutTimer = null;
+            }
+        }
+
+        function startIncomingRingtone() {
+            stopIncomingRingtone();
+            let secondsLeft = 40;
+            const timerEl = document.getElementById('incoming-call-timer');
+            if (timerEl) timerEl.textContent = `Ожидание ответа... ${secondsLeft}с`;
+
+            playSoundEffect('join');
+            ringtoneInterval = setInterval(() => {
+                secondsLeft -= 2;
+                if (timerEl) {
+                    timerEl.textContent = `Ожидание ответа... ${Math.max(0, secondsLeft)}с`;
+                }
+                if (pendingIncomingCall) {
+                    playSoundEffect('join');
+                }
+            }, 2000);
+
+            incomingTimeoutTimer = setTimeout(() => {
+                if (pendingIncomingCall) {
+                    rejectIncomingCall();
+                }
+            }, 40000);
+        }
+
+        function startCallDurationTimer() {
+            stopCallDurationTimer();
+            callStartTimestamp = Date.now();
+            const timerEl = document.getElementById('call-duration-timer');
+            if (!timerEl) return;
+            timerEl.classList.remove('hidden');
+            timerEl.textContent = '00:00';
+            callDurationInterval = setInterval(() => {
+                const elapsed = Math.floor((Date.now() - callStartTimestamp) / 1000);
+                const mins = Math.floor(elapsed / 60).toString().padStart(2, '0');
+                const secs = (elapsed % 60).toString().padStart(2, '0');
+                timerEl.textContent = `${mins}:${secs}`;
+            }, 1000);
+        }
+
+        function stopCallDurationTimer() {
+            if (callDurationInterval) {
+                clearInterval(callDurationInterval);
+                callDurationInterval = null;
+            }
+            callStartTimestamp = null;
+            const timerEl = document.getElementById('call-duration-timer');
+            if (timerEl) {
+                timerEl.classList.add('hidden');
+                timerEl.textContent = '00:00';
+            }
+        }
+
         async function acceptIncomingCall() {
             if (!pendingIncomingCall) return;
+            stopIncomingRingtone();
             document.getElementById('incoming-call-banner').classList.add('hidden');
             const streamToSend = await getOutgoingCallStream();
             pendingIncomingCall.answer(streamToSend);
@@ -163,6 +886,7 @@ new_block = """        let reconnectTimer = null;
         }
 
         function rejectIncomingCall() {
+            stopIncomingRingtone();
             if (pendingIncomingCall) {
                 pendingIncomingCall.close();
                 pendingIncomingCall = null;
@@ -230,7 +954,10 @@ new_block = """        let reconnectTimer = null;
                 remoteAudio.play().catch(() => {});
             });
 
+            startCallDurationTimer();
+
             call.on('close', () => {
+                stopCallDurationTimer();
                 activeCall = null;
                 state.activeVoice = null;
                 saveState();
@@ -714,10 +1441,400 @@ new_block = """        let reconnectTimer = null;
                 }
 
                 videoTrack.onended = () => stopScreenShare();
-            } catch (err) {"""
+            } catch (err) {
+                alert('Демонстрация экрана отменена или выбранное разрешение не поддерживается монитором.');
+            }
+        }
 
-updated = content[:start_idx] + new_block + content[end_idx + len(old_block_end):]
-with open("index.html", "w", encoding="utf-8") as f:
-    f.write(updated)
+        function toggleFullscreenScreen() {
+            const box = document.getElementById('screen-player-box') || document.getElementById('screen-video');
+            if (!document.fullscreenElement) {
+                if (box.requestFullscreen) {
+                    box.requestFullscreen().catch(() => {});
+                }
+            } else {
+                if (document.exitFullscreen) {
+                    document.exitFullscreen().catch(() => {});
+                }
+            }
+        }
 
-print("Updated index.html successfully. New length:", len(updated))
+        function minimizeScreenShare() {
+            if (!screenStream && !document.getElementById('screen-video').srcObject) return;
+            if (document.fullscreenElement && document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
+            }
+            state.streamMinimized = true;
+            saveState();
+            document.getElementById('screen-share-container').classList.add('hidden');
+            document.getElementById('minimized-screen-bar').classList.remove('hidden');
+        }
+
+        function restoreScreenShare() {
+            state.streamMinimized = false;
+            saveState();
+            document.getElementById('minimized-screen-bar').classList.add('hidden');
+            document.getElementById('screen-share-container').classList.remove('hidden');
+        }
+
+        function stopScreenShare() {
+            if (document.fullscreenElement && document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
+            }
+            if (screenStream) {
+                screenStream.getTracks().forEach(t => t.stop());
+                screenStream = null;
+            }
+            state.streamMinimized = false;
+            saveState();
+            document.getElementById('screen-share-container').classList.add('hidden');
+            document.getElementById('minimized-screen-bar').classList.add('hidden');
+        }
+
+        function openCreateModal(defaultType = 'text', categoryId = null) {
+            document.getElementById('create-modal').classList.remove('hidden');
+            document.getElementById('create-type').value = defaultType;
+            document.getElementById('create-name-input').value = '';
+
+            const catSelect = document.getElementById('create-parent-category');
+            catSelect.innerHTML = '';
+            state.categories.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c.id;
+                opt.textContent = c.name;
+                catSelect.appendChild(opt);
+            });
+            if (categoryId) catSelect.value = categoryId;
+            updateCreateModalUI();
+        }
+
+        function closeCreateModal() {
+            document.getElementById('create-modal').classList.add('hidden');
+        }
+
+        function updateCreateModalUI() {
+            const type = document.getElementById('create-type').value;
+            document.getElementById('create-category-wrapper').classList.toggle('hidden', type === 'category');
+        }
+
+        function submitCreateItem() {
+            const type = document.getElementById('create-type').value;
+            const rawName = document.getElementById('create-name-input').value.trim();
+            if (!rawName) return;
+
+            if (type === 'category') {
+                state.categories.push({
+                    id: 'cat-' + Date.now(),
+                    name: rawName,
+                    channels: []
+                });
+            } else {
+                const catId = document.getElementById('create-parent-category').value;
+                const category = state.categories.find(c => c.id === catId) || state.categories[0];
+                const cleanName = type === 'text' ? rawName.toLowerCase().replace(/\s+/g, '-') : rawName;
+                category.channels.push({
+                    id: cleanName + '-' + Date.now().toString().slice(-4),
+                    name: cleanName,
+                    type: type
+                });
+                if (type === 'text') {
+                    state.messages[cleanName] = [
+                        { author: state.user.name, time: 'Сейчас', text: `Создана новая тема #${cleanName}` }
+                    ];
+                    state.currentChannel = cleanName;
+                    state.mode = 'server';
+                }
+            }
+            saveState();
+            closeCreateModal();
+            renderAll();
+        }
+
+        function deleteChannel(catId, chId, e) {
+            e.stopPropagation();
+            const cat = state.categories.find(c => c.id === catId);
+            if (!cat) return;
+            cat.channels = cat.channels.filter(ch => ch.id !== chId);
+            saveState();
+            renderAll();
+        }
+
+        function switchMode(mode) {
+            state.mode = mode;
+            saveState();
+            renderAll();
+        }
+
+        function selectChannel(chName) {
+            state.mode = 'server';
+            state.currentChannel = chName;
+            saveState();
+            renderAll();
+        }
+
+        function openDM(friendName) {
+            state.mode = 'dm';
+            state.currentChannel = 'ЛС: ' + friendName;
+            if (!state.messages[state.currentChannel]) {
+                state.messages[state.currentChannel] = [
+                    { author: friendName, time: 'Сейчас', text: 'Привет! На связи в Motorsport Hub.' }
+                ];
+            }
+            saveState();
+            renderAll();
+        }
+
+        function sendMessage(e) {
+            e.preventDefault();
+            const input = document.getElementById('chat-input');
+            const text = input.value.trim();
+            if (!text) return;
+            const now = new Date();
+            const time = now.getHours().toString().padStart(2, '0') + ':' + now.getMinutes().toString().padStart(2, '0');
+            if (!state.messages[state.currentChannel]) state.messages[state.currentChannel] = [];
+            state.messages[state.currentChannel].push({
+                author: state.user.name,
+                time,
+                text
+            });
+            input.value = '';
+            saveState();
+            renderMessages();
+        }
+
+        async function joinVoice(roomName) {
+            try {
+                micStream = await navigator.mediaDevices.getUserMedia(getMicConstraints());
+            } catch (err) {}
+            state.activeVoice = roomName;
+            playSoundEffect('join');
+            saveState();
+            renderAll();
+        }
+
+        function startDirectCall() {
+            const targetName = state.currentChannel.replace('ЛС: ', '');
+            const friend = state.friends.find(f => f.name === targetName);
+            if (friend && friend.pilotId) {
+                callFriendByPilotId(friend.pilotId, friend.name);
+            } else {
+                joinVoice('Звонок с ' + targetName);
+            }
+        }
+
+        function leaveVoice() {
+            stopIncomingRingtone();
+            stopCallDurationTimer();
+            if (activeCall) {
+                activeCall.close();
+                activeCall = null;
+            }
+            if (micStream) {
+                micStream.getTracks().forEach(t => t.stop());
+                micStream = null;
+            }
+            stopScreenShare();
+            state.activeVoice = null;
+            playSoundEffect('leave');
+            saveState();
+            renderAll();
+        }
+
+        function toggleMic() {
+            state.micMuted = !state.micMuted;
+            playSoundEffect('mute');
+            if (micStream) {
+                micStream.getAudioTracks().forEach(t => t.enabled = !state.micMuted);
+            }
+            const icon = document.getElementById('footer-mic-icon');
+            icon.className = state.micMuted ? 'fa-solid fa-microphone-slash text-red-500 text-xs' : 'fa-solid fa-microphone text-xs';
+        }
+
+        function exportBackup() {
+            const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(state, null, 2));
+            const a = document.createElement('a');
+            a.setAttribute("href", dataStr);
+            a.setAttribute("download", "mrs_hub_backup.json");
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+        }
+
+        function renderAll() {
+            const isFriendsMode = state.mode === 'friends';
+            const isDM = state.mode === 'dm';
+
+            document.getElementById('sidebar-title').textContent = (isFriendsMode || isDM) ? 'Друзья и ID' : 'Motorsport Hub';
+            document.getElementById('server-channels').classList.toggle('hidden', isFriendsMode || isDM);
+            document.getElementById('friends-sidebar').classList.toggle('hidden', !(isFriendsMode || isDM));
+
+            document.getElementById('friends-view').classList.toggle('hidden', !isFriendsMode);
+            document.getElementById('chat-view').classList.toggle('hidden', isFriendsMode);
+
+            document.getElementById('header-call-btn').classList.toggle('hidden', !isDM);
+            document.getElementById('header-icon').className = isFriendsMode ? 'fa-solid fa-user-plus text-red-500' : (isDM ? 'fa-solid fa-at text-[#80848e]' : 'fa-solid fa-hashtag text-[#80848e]');
+            document.getElementById('header-title').textContent = isFriendsMode ? 'Друзья • Добавить пользователя по ID' : state.currentChannel.replace('ЛС: ', '');
+            document.getElementById('chat-input').placeholder = `Написать сообщение в ${state.currentChannel}...`;
+
+            renderCategories();
+            renderFriends();
+            renderMessages();
+            renderMembers();
+            renderVoice();
+        }
+
+        function renderCategories() {
+            const container = document.getElementById('server-channels');
+            container.innerHTML = '';
+
+            state.categories.forEach(cat => {
+                let channelsHtml = '';
+                cat.channels.forEach(ch => {
+                    if (ch.type === 'text') {
+                        const active = state.mode === 'server' && state.currentChannel === ch.name;
+                        channelsHtml += `
+                            <div onclick="selectChannel('${ch.name}')" class="group px-2 py-1.5 rounded flex items-center justify-between cursor-pointer ${active ? 'text-white bg-[#404249]' : 'text-[#949ba4] hover:bg-[#35373c] hover:text-[#dbdee1]'} text-sm font-medium">
+                                <div class="flex items-center gap-2 min-w-0">
+                                    <i class="fa-solid fa-hashtag text-[#80848e] text-xs"></i>
+                                    <span class="truncate">${ch.name}</span>
+                                </div>
+                                <button onclick="deleteChannel('${cat.id}', '${ch.id}', event)" title="Удалить тему" class="opacity-0 group-hover:opacity-100 text-[#949ba4] hover:text-red-400 text-xs px-1">
+                                    <i class="fa-solid fa-xmark"></i>
+                                </button>
+                            </div>
+                        `;
+                    } else {
+                        const inThisRoom = state.activeVoice === ch.name;
+                        channelsHtml += `
+                            <div>
+                                <div onclick="joinVoice('${ch.name}')" class="group px-2 py-1.5 rounded flex items-center justify-between cursor-pointer ${inThisRoom ? 'text-white bg-[#35373c]' : 'text-[#949ba4] hover:bg-[#35373c] hover:text-[#dbdee1]'} text-sm font-medium">
+                                    <div class="flex items-center gap-2 min-w-0">
+                                        <i class="fa-solid fa-volume-high ${inThisRoom ? 'text-[#23a55a]' : 'text-[#80848e]'} text-xs"></i>
+                                        <span class="truncate">${ch.name}</span>
+                                    </div>
+                                    <button onclick="deleteChannel('${cat.id}', '${ch.id}', event)" title="Удалить комнату" class="opacity-0 group-hover:opacity-100 text-[#949ba4] hover:text-red-400 text-xs px-1">
+                                        <i class="fa-solid fa-xmark"></i>
+                                    </button>
+                                </div>
+                                ${inThisRoom ? `
+                                    <div class="pl-6 py-1 flex items-center gap-2 text-xs text-white">
+                                        <div class="w-5 h-5 rounded-full bg-red-600 flex items-center justify-center text-[10px] font-bold speaking-ring">${state.user.name.slice(0,2).toUpperCase()}</div>
+                                        <span class="truncate">${state.user.name}</span>
+                                    </div>
+                                ` : ''}
+                            </div>
+                        `;
+                    }
+                });
+
+                container.innerHTML += `
+                    <div>
+                        <div class="px-2 flex items-center justify-between text-[11px] font-bold uppercase text-[#949ba4] tracking-wider mb-1">
+                            <span class="truncate">${cat.name}</span>
+                            <button onclick="openCreateModal('text', '${cat.id}')" title="Добавить тему или комнату в раздел" class="hover:text-white text-xs">
+                                <i class="fa-solid fa-plus"></i>
+                            </button>
+                        </div>
+                        <div class="space-y-0.5">${channelsHtml}</div>
+                    </div>
+                `;
+            });
+        }
+
+        function renderFriends() {
+            document.getElementById('friends-count').textContent = state.friends.length;
+            const cards = document.getElementById('friends-cards');
+            const dmList = document.getElementById('dm-list');
+            cards.innerHTML = '';
+            dmList.innerHTML = '';
+
+            state.friends.forEach(f => {
+                const pid = f.pilotId || 'MRS-0000';
+                cards.innerHTML += `
+                    <div class="bg-[#2b2d31] p-3 rounded-lg flex items-center justify-between border border-[#3f4147]">
+                        <div class="flex items-center gap-3">
+                            <div class="w-9 h-9 rounded-full bg-red-600/80 flex items-center justify-center text-white font-bold text-xs">${f.name.slice(0,2).toUpperCase()}</div>
+                            <div>
+                                <div class="flex items-center gap-2">
+                                    <span class="text-sm font-bold text-white">${f.name}</span>
+                                    <span class="text-[10px] font-mono bg-[#1e1f22] text-[#949ba4] px-1.5 py-0.5 rounded border border-[#3f4147]">${pid}</span>
+                                </div>
+                                <div class="text-xs text-[#23a55a]">${f.status}</div>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <button onclick="openDM('${f.name}')" title="Написать" class="p-2 bg-[#313338] hover:bg-[#404249] rounded-full text-white text-xs"><i class="fa-solid fa-message"></i></button>
+                            <button onclick="callFriendByPilotId('${pid}', '${f.name}')" title="Позвонить по сети (WebRTC)" class="p-2 bg-[#23a55a]/20 hover:bg-[#23a55a] text-[#23a55a] hover:text-white rounded-full text-xs"><i class="fa-solid fa-phone"></i></button>
+                            <button onclick="removeFriend(${f.id})" title="Удалить" class="p-2 bg-red-600/20 hover:bg-red-600 text-red-400 hover:text-white rounded-full text-xs"><i class="fa-solid fa-trash"></i></button>
+                        </div>
+                    </div>
+                `;
+                dmList.innerHTML += `
+                    <button onclick="openDM('${f.name}')" class="w-full px-2 py-1.5 rounded flex items-center justify-between text-left text-sm text-[#949ba4] hover:bg-[#35373c] hover:text-white">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="w-2 h-2 rounded-full bg-[#23a55a] shrink-0"></span>
+                            <span class="truncate">${f.name}</span>
+                        </div>
+                        <span class="text-[10px] font-mono text-[#80848e] shrink-0">${pid}</span>
+                    </button>
+                `;
+            });
+        }
+
+        function renderMessages() {
+            const list = document.getElementById('messages-list');
+            list.innerHTML = '';
+            const msgs = state.messages[state.currentChannel] || [];
+            msgs.forEach(m => {
+                list.innerHTML += `
+                    <div class="flex items-start gap-3">
+                        <div class="w-9 h-9 rounded-full bg-[#404249] flex items-center justify-center text-white font-bold text-xs shrink-0 mt-0.5">${m.author.slice(0,2).toUpperCase()}</div>
+                        <div>
+                            <div class="flex items-baseline gap-2">
+                                <span class="font-bold text-white text-sm">${m.author}</span>
+                                <span class="text-[11px] text-[#949ba4]">${m.time}</span>
+                            </div>
+                            <p class="text-sm text-[#dbdee1] mt-0.5 leading-relaxed">${m.text}</p>
+                        </div>
+                    </div>
+                `;
+            });
+            list.scrollTop = list.scrollHeight;
+        }
+
+        function renderMembers() {
+            const list = document.getElementById('members-list');
+            list.innerHTML = '';
+            const all = [{ name: state.user.name + ' (Вы)', pilotId: state.user.pilotId, status: 'Капитан MRS HUB' }, ...state.friends];
+            document.getElementById('online-count').textContent = all.length;
+            all.forEach(m => {
+                list.innerHTML += `
+                    <div class="flex items-center gap-2.5 p-1.5 rounded hover:bg-[#35373c]">
+                        <div class="relative shrink-0">
+                            <div class="w-8 h-8 rounded-full bg-[#404249] flex items-center justify-center text-white font-bold text-xs">${m.name.slice(0,2).toUpperCase()}</div>
+                            <span class="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-[#23a55a] border-2 border-[#2b2d31]"></span>
+                        </div>
+                        <div class="min-w-0">
+                            <div class="text-xs font-semibold text-white truncate">${m.name}</div>
+                            <div class="text-[10px] text-[#949ba4] truncate">${m.pilotId || ''} • ${m.status}</div>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        function renderVoice() {
+            const panel = document.getElementById('voice-status-panel');
+            if (state.activeVoice) {
+                panel.classList.remove('hidden');
+                document.getElementById('active-voice-name').textContent = state.activeVoice;
+            } else {
+                panel.classList.add('hidden');
+            }
+        }
+
+        if (state.user && state.user.loggedIn !== false) initApp();
+    </script>
+</body>
+</html>
+Выполняю анализ
