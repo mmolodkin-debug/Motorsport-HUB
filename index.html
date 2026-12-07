@@ -1,5 +1,4 @@
-import zipfile
-
+# Re-write clean index.html without any deploy_guide or zipfile block
 html_content = """<!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -656,7 +655,6 @@ html_content = """<!DOCTYPE html>
         let testAudioCtx = null;
         let testAnimFrame = null;
 
-        // === WEBRTC / PEERJS ДЛЯ РЕАЛЬНЫХ ЗВОНКОВ И ПЕРЕДАЧИ ЭКРАНА ПО ИНТЕРНЕТУ ===
         let peer = null;
         let activeCall = null;
         let pendingIncomingCall = null;
@@ -671,12 +669,10 @@ html_content = """<!DOCTYPE html>
                 debug: 0
             });
 
-            peer.on('open', (id) => {
+            peer.on('open', () => {
                 peerConnected = true;
                 updateNetworkBadge(true);
             });
-
-            peer.on('incoming' , () => {});
 
             peer.on('call', (call) => {
                 pendingIncomingCall = call;
@@ -772,7 +768,6 @@ html_content = """<!DOCTYPE html>
             renderAll();
 
             call.on('stream', (remoteStream) => {
-                // Если собеседник прислал видеопоток демонстрации экрана — показываем его
                 const videoTracks = remoteStream.getVideoTracks();
                 if (videoTracks.length > 0) {
                     const videoEl = document.getElementById('screen-video');
@@ -780,7 +775,6 @@ html_content = """<!DOCTYPE html>
                     document.getElementById('stream-quality-badge').textContent = 'WEBRTC ЭКРАН СОКОМАНДНИКА';
                     document.getElementById('screen-share-container').classList.remove('hidden');
                 }
-                // Голосовой поток выводим в динамики/наушники
                 const remoteAudio = document.getElementById('remote-call-audio');
                 remoteAudio.srcObject = remoteStream;
                 remoteAudio.volume = Math.min(1, state.audioSettings.outVolume / 100);
@@ -1258,7 +1252,6 @@ html_content = """<!DOCTYPE html>
                 document.getElementById('screen-share-container').classList.remove('hidden');
                 document.getElementById('minimized-screen-bar').classList.add('hidden');
 
-                // Если активен звонок WebRTC — заменяем отправляемый поток на поток экрана
                 if (activeCall && activeCall.peerConnection) {
                     const sender = activeCall.peerConnection.getSenders().find(s => s.track && s.track.kind === 'video');
                     if (sender) {
@@ -1363,7 +1356,7 @@ html_content = """<!DOCTYPE html>
             } else {
                 const catId = document.getElementById('create-parent-category').value;
                 const category = state.categories.find(c => c.id === catId) || state.categories[0];
-                const cleanName = type === 'text' ? rawName.toLowerCase().replace(/\\s+/g, '-') : rawName;
+                const cleanName = type === 'text' ? rawName.toLowerCase().replace(/\s+/g, '-') : rawName;
                 category.channels.push({
                     id: cleanName + '-' + Date.now().toString().slice(-4),
                     name: cleanName,
@@ -1669,35 +1662,7 @@ html_content = """<!DOCTYPE html>
 </html>
 """
 
-deploy_guide = """=== ПОШАГОВАЯ ПУБЛИКАЦИЯ MOTORSPORT HUB НА БЕСПЛАТНЫЙ HTTPS-ХОСТИНГ ===
+with open("index.html", "w", encoding="utf-8") as f:
+    f.write(html_content)
 
-1. GITHUB PAGES (бесплатно, HTTPS по умолчанию):
-   - Зайдите на github.com и создайте новый публичный репозиторий (например, motorsport-hub).
-   - Нажмите "Add file" -> "Upload files" и загрузите файл index.html из этого архива.
-   - Нажмите "Commit changes".
-   - Откройте вкладку "Settings" -> "Pages".
-   - В разделе "Branch" выберите "main" и папку "/ (root)", нажмите "Save".
-   - Через 1–2 минуты сайт откроется по адресу: https://ВАШ_ЛОГИН.github.io/motorsport-hub/
-
-2. VERCEL (бесплатно, быстрая публикация):
-   - Зарегистрируйтесь на vercel.com через аккаунт GitHub/Google.
-   - Нажмите "Add New..." -> "Project", импортируйте репозиторий (или загрузите папку с index.html) и нажмите "Deploy".
-   - Получите готовый HTTPS-адрес вида https://motorsport-hub.vercel.app.
-
-3. NETLIFY (бесплатно, публикация перетаскиванием):
-   - Зайдите на app.netlify.com.
-   - Перетащите папку с index.html в область "Want to deploy a new site without visiting a new account? Drag and drop your site output folder here" (или подключите репозиторий).
-   - Получите защищённый HTTPS-адрес.
-
-КАК СДЕЛАТЬ РЕАЛЬНЫЙ ЗВОНОК С ДРУГОМ ПО ИНТЕРНЕТУ:
-- Откройте опубликованную HTTPS-ссылку у себя и отправьте ту же ссылку другу.
-- Оба входят в приложение, получают свой Pilot ID (например, MRS-4821).
-- Добавляете друг друга во вкладке «Друзья • Добавить пользователя по ID».
-- Нажимаете иконку трубки у друга (или «Позвонить по сети» в ЛС): WebRTC (PeerJS) установит прямое соединение между браузерами, передаст голос и при включении «Демонстрации экрана» покажет трансляцию.
-"""
-
-with zipfile.ZipFile("Motorsport_Hub_WebRTC_Deploy_v5.zip", "w", zipfile.ZIP_DEFLATED) as zf:
-    zf.writestr("index.html", html_content)
-    zf.writestr("DEPLOY_GUIDE.txt", deploy_guide)
-
-print("Archive v5 with WebRTC created successfully.")
+print("Clean index.html written. Length:", len(html_content))
